@@ -1,0 +1,31 @@
+# Build output
+build/
+*.prg
+*.d64
+*.asm
+*.vs
+*.sym
+*.dbg
+*.log
+
+# KickC intermediate files
+*.kc.asm
+*.kc.sym
+*.kc.vs
+*.kc.log
+
+# Editor temporary files
+*~
+*.swp
+*.swo
+.*.swp
+.DS_Store
+
+# IDE files
+.vscode/
+.idea/
+*.sublime-*
+
+# System files
+Thumbs.db
+Desktop.ini

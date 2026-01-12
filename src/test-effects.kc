@@ -1,0 +1,186 @@
+// test-effects.kc
+// Additional test sound effects for Phase 2
+// Target: Commodore 64, KickC
+
+#include "sid-data.h"
+#include "sid-player.kc"
+
+// ============================================================================
+// PHASE 2: ADDITIONAL TEST SOUND EFFECTS
+// ============================================================================
+
+// Initialize slot 3 with a jump sound
+void init_jump_fx() {
+    struct FxData* fx = sid_get_fx_data(3);
+
+    // Voice 1: Pulse (main jump sound with pitch bend)
+    fx->v1_waveform = WAVE_PULSE;
+    fx->v1_attack_decay = 0x02;      // A=0 (instant), D=2 (quick)
+    fx->v1_sustain_release = 0xA1;   // S=A, R=1 (quick release)
+    fx->v1_freq_start = 0x0800;      // Low frequency
+    fx->v1_freq_end = 0x1200;        // Bend up
+    fx->v1_pulse_width = 0x0600;
+    fx->v1_enabled = 1;
+
+    // Voice 2: Triangle (subtle harmony)
+    fx->v2_waveform = WAVE_TRIANGLE;
+    fx->v2_attack_decay = 0x03;      // A=0, D=3
+    fx->v2_sustain_release = 0x80;   // S=8, R=0
+    fx->v2_freq_start = 0x0600;      // Lower harmony
+    fx->v2_freq_end = 0x0900;        // Parallel bend
+    fx->v2_pulse_width = 0x0000;
+    fx->v2_enabled = 1;
+
+    // Voice 3: Off
+    fx->v3_enabled = 0;
+
+    // Global settings
+    fx->duration = 0x08;             // 8 frames (~0.16 seconds)
+    fx->filter_cutoff = 0x0700;
+    fx->filter_reso_route = 0x41;    // Reso=4, Route V1
+    fx->filter_mode = FILT_BP;       // Band-pass for character
+    fx->master_volume = 0x0F;
+}
+
+// Initialize slot 4 with a power-up sound (3-voice chord with filter sweep)
+void init_powerup_fx() {
+    struct FxData* fx = sid_get_fx_data(4);
+
+    // Voice 1: Triangle (root note)
+    fx->v1_waveform = WAVE_TRIANGLE;
+    fx->v1_attack_decay = 0x06;      // A=0, D=6
+    fx->v1_sustain_release = 0xF2;   // S=F (sustain), R=2
+    fx->v1_freq_start = 0x1000;      // Root note (C)
+    fx->v1_freq_end = 0x2000;        // Octave up
+    fx->v1_pulse_width = 0x0000;
+    fx->v1_enabled = 1;
+
+    // Voice 2: Sawtooth (third - E)
+    fx->v2_waveform = WAVE_SAWTOOTH;
+    fx->v2_attack_decay = 0x06;      // A=0, D=6
+    fx->v2_sustain_release = 0xF2;   // S=F, R=2
+    fx->v2_freq_start = 0x1400;      // Third (E)
+    fx->v2_freq_end = 0x2800;        // Octave up
+    fx->v2_pulse_width = 0x0000;
+    fx->v2_enabled = 1;
+
+    // Voice 3: Pulse (fifth - G)
+    fx->v3_waveform = WAVE_PULSE;
+    fx->v3_attack_decay = 0x06;      // A=0, D=6
+    fx->v3_sustain_release = 0xF2;   // S=F, R=2
+    fx->v3_freq_start = 0x1800;      // Fifth (G)
+    fx->v3_freq_end = 0x3000;        // Octave up
+    fx->v3_pulse_width = 0x0800;     // 50% pulse
+    fx->v3_enabled = 1;
+
+    // Global settings
+    fx->duration = 0x28;             // 40 frames (~0.8 seconds)
+    fx->filter_cutoff = 0x0400;      // Start low
+    fx->filter_reso_route = 0xF7;    // Reso=F (max), Route all voices
+    fx->filter_mode = FILT_LP;       // Low-pass sweep
+    fx->master_volume = 0x0E;        // Slightly lower volume (3 voices)
+}
+
+// Initialize slot 5 with a hit/damage sound
+void init_hit_fx() {
+    struct FxData* fx = sid_get_fx_data(5);
+
+    // Voice 1: Noise (impact)
+    fx->v1_waveform = WAVE_NOISE;
+    fx->v1_attack_decay = 0x08;      // A=0, D=8
+    fx->v1_sustain_release = 0x00;   // S=0, R=0
+    fx->v1_freq_start = 0x3000;      // High noise
+    fx->v1_freq_end = 0x1000;        // Quick sweep down
+    fx->v1_pulse_width = 0x0000;
+    fx->v1_enabled = 1;
+
+    // Voice 2: Pulse (adds punch)
+    fx->v2_waveform = WAVE_PULSE;
+    fx->v2_attack_decay = 0x06;      // A=0, D=6
+    fx->v2_sustain_release = 0x00;   // S=0, R=0
+    fx->v2_freq_start = 0x0600;      // Low thud
+    fx->v2_freq_end = 0x0400;        // Slight drop
+    fx->v2_pulse_width = 0x0F00;     // Wide pulse
+    fx->v2_enabled = 1;
+
+    // Voice 3: Off
+    fx->v3_enabled = 0;
+
+    // Global settings
+    fx->duration = 0x0A;             // 10 frames (~0.2 seconds)
+    fx->filter_cutoff = 0x0500;
+    fx->filter_reso_route = 0x63;    // Reso=6, Route V1+V2
+    fx->filter_mode = FILT_LP;       // Low-pass
+    fx->master_volume = 0x0F;
+}
+
+// Initialize slot 6 with a menu beep/select sound
+void init_beep_fx() {
+    struct FxData* fx = sid_get_fx_data(6);
+
+    // Voice 1: Pulse (short beep)
+    fx->v1_waveform = WAVE_PULSE;
+    fx->v1_attack_decay = 0x00;      // A=0 (instant), D=0
+    fx->v1_sustain_release = 0xF0;   // S=F (sustain), R=0 (instant release)
+    fx->v1_freq_start = 0x2000;      // High pitch
+    fx->v1_freq_end = 0x2000;        // No sweep
+    fx->v1_pulse_width = 0x0800;     // 50%
+    fx->v1_enabled = 1;
+
+    // Voice 2: Off
+    fx->v2_enabled = 0;
+
+    // Voice 3: Off
+    fx->v3_enabled = 0;
+
+    // Global settings
+    fx->duration = 0x04;             // 4 frames (~0.08 seconds)
+    fx->filter_cutoff = 0x0FFF;      // Wide open
+    fx->filter_reso_route = 0x00;
+    fx->filter_mode = FILT_OFF;
+    fx->master_volume = 0x0C;        // Medium volume
+}
+
+// Initialize slot 7 with a door open/close sound
+void init_door_fx() {
+    struct FxData* fx = sid_get_fx_data(7);
+
+    // Voice 1: Noise (mechanical sound)
+    fx->v1_waveform = WAVE_NOISE;
+    fx->v1_attack_decay = 0x88;      // A=8, D=8 (gradual)
+    fx->v1_sustain_release = 0x88;   // S=8, R=8
+    fx->v1_freq_start = 0x1000;      // Mid frequency
+    fx->v1_freq_end = 0x0800;        // Slow sweep
+    fx->v1_pulse_width = 0x0000;
+    fx->v1_enabled = 1;
+
+    // Voice 2: Pulse (adds mechanical character)
+    fx->v2_waveform = WAVE_PULSE;
+    fx->v2_attack_decay = 0x89;      // A=8, D=9
+    fx->v2_sustain_release = 0x68;   // S=6, R=8
+    fx->v2_freq_start = 0x0400;      // Low frequency
+    fx->v2_freq_end = 0x0300;        // Slight drop
+    fx->v2_pulse_width = 0x0A00;
+    fx->v2_enabled = 1;
+
+    // Voice 3: Off
+    fx->v3_enabled = 0;
+
+    // Global settings
+    fx->duration = 0x20;             // 32 frames (~0.64 seconds)
+    fx->filter_cutoff = 0x0600;
+    fx->filter_reso_route = 0x53;    // Reso=5, Route V1+V2
+    fx->filter_mode = FILT_BP;       // Band-pass
+    fx->master_volume = 0x0D;
+}
+
+// Initialize all test sound effects
+void init_all_test_effects() {
+    // Phase 1 effects (0-2) are initialized in main.kc
+    // Phase 2 effects (3-7)
+    init_jump_fx();
+    init_powerup_fx();
+    init_hit_fx();
+    init_beep_fx();
+    init_door_fx();
+}

@@ -1,0 +1,237 @@
+// main.kc
+// SID FX Editor/Player - Phase 1 Test Program
+// Simple test of IRQ player with hardcoded explosion effect
+// Target: Commodore 64, KickC
+
+#include "sid-data.h"
+#include "sid-player.kc"
+#include <c64.h>
+#include <printf.h>
+#include <string.h>
+
+// ============================================================================
+// TEST SOUND EFFECTS
+// ============================================================================
+
+// Initialize slot 0 with an explosion sound
+void init_explosion_fx() {
+    struct FxData* fx = sid_get_fx_data(0);
+
+    // Voice 1: Noise (main explosion sound)
+    fx->v1_waveform = WAVE_NOISE;
+    fx->v1_attack_decay = 0x0F;      // A=0 (instant), D=F (long decay)
+    fx->v1_sustain_release = 0x00;   // S=0, R=0
+    fx->v1_freq_start = 0x4000;      // High frequency noise
+    fx->v1_freq_end = 0x0200;        // Sweep down to low rumble
+    fx->v1_pulse_width = 0x0000;     // N/A for noise
+    fx->v1_enabled = 1;
+
+    // Voice 2: Pulse (adds body to explosion)
+    fx->v2_waveform = WAVE_PULSE;
+    fx->v2_attack_decay = 0x28;      // A=2, D=8
+    fx->v2_sustain_release = 0x46;   // S=4, R=6
+    fx->v2_freq_start = 0x0800;      // Mid frequency
+    fx->v2_freq_end = 0x0100;        // Sweep down
+    fx->v2_pulse_width = 0x0800;     // 50% duty cycle
+    fx->v2_enabled = 1;
+
+    // Voice 3: Sawtooth (adds richness)
+    fx->v3_waveform = WAVE_SAWTOOTH;
+    fx->v3_attack_decay = 0x0A;      // A=0, D=A
+    fx->v3_sustain_release = 0x28;   // S=2, R=8
+    fx->v3_freq_start = 0x0600;      // Lower frequency
+    fx->v3_freq_end = 0x0080;        // Deep sweep
+    fx->v3_pulse_width = 0x0000;     // N/A for sawtooth
+    fx->v3_enabled = 1;
+
+    // Global settings
+    fx->duration = 0x30;             // 48 frames (~1 second PAL)
+    fx->filter_cutoff = 0x0800;      // Mid-range cutoff
+    fx->filter_reso_route = 0xC7;    // Reso=C, Route all voices (bits 0-2)
+    fx->filter_mode = FILT_LP;       // Low-pass filter
+    fx->master_volume = 0x0F;        // Full volume
+}
+
+// Initialize slot 1 with a laser zap sound
+void init_laser_fx() {
+    struct FxData* fx = sid_get_fx_data(1);
+
+    // Voice 1: Sawtooth (main laser beam)
+    fx->v1_waveform = WAVE_SAWTOOTH;
+    fx->v1_attack_decay = 0x09;      // A=0 (instant), D=9 (fast decay)
+    fx->v1_sustain_release = 0x00;   // S=0, R=0
+    fx->v1_freq_start = 0x2000;      // High frequency
+    fx->v1_freq_end = 0x0400;        // Sweep down quickly
+    fx->v1_pulse_width = 0x0000;
+    fx->v1_enabled = 1;
+
+    // Voice 2: Pulse (adds bite)
+    fx->v2_waveform = WAVE_PULSE;
+    fx->v2_attack_decay = 0x08;      // A=0, D=8
+    fx->v2_sustain_release = 0x00;   // S=0, R=0
+    fx->v2_freq_start = 0x1800;      // Slightly lower
+    fx->v2_freq_end = 0x0300;        // Parallel sweep
+    fx->v2_pulse_width = 0x0400;     // Thin pulse
+    fx->v2_enabled = 1;
+
+    // Voice 3: Off
+    fx->v3_enabled = 0;
+
+    // Global settings
+    fx->duration = 0x10;             // 16 frames (~0.3 seconds)
+    fx->filter_cutoff = 0x0600;
+    fx->filter_reso_route = 0x83;    // Reso=8, Route V1+V2
+    fx->filter_mode = FILT_HP;       // High-pass for sharpness
+    fx->master_volume = 0x0F;
+}
+
+// Initialize slot 2 with a coin pickup sound
+void init_coin_fx() {
+    struct FxData* fx = sid_get_fx_data(2);
+
+    // Voice 1: Triangle (musical tone)
+    fx->v1_waveform = WAVE_TRIANGLE;
+    fx->v1_attack_decay = 0x04;      // A=0, D=4
+    fx->v1_sustain_release = 0xC2;   // S=C (sustain), R=2
+    fx->v1_freq_start = 0x1800;      // Note C
+    fx->v1_freq_end = 0x3000;        // Sweep UP (octave)
+    fx->v1_pulse_width = 0x0000;
+    fx->v1_enabled = 1;
+
+    // Voice 2: Pulse (harmony)
+    fx->v2_waveform = WAVE_PULSE;
+    fx->v2_attack_decay = 0x02;      // A=0, D=2
+    fx->v2_sustain_release = 0xE1;   // S=E, R=1
+    fx->v2_freq_start = 0x0C00;      // Lower harmony
+    fx->v2_freq_end = 0x1800;        // Sweep up
+    fx->v2_pulse_width = 0x0800;
+    fx->v2_enabled = 1;
+
+    // Voice 3: Off
+    fx->v3_enabled = 0;
+
+    // Global settings
+    fx->duration = 0x0C;             // 12 frames (~0.25 seconds)
+    fx->filter_cutoff = 0x0FFF;      // Wide open
+    fx->filter_reso_route = 0x00;    // No filter routing
+    fx->filter_mode = FILT_OFF;
+    fx->master_volume = 0x0F;
+}
+
+// ============================================================================
+// SCREEN DISPLAY
+// ============================================================================
+
+void clear_screen() {
+    memset((byte*)SCREEN_RAM, ' ', 1000);
+}
+
+void print_title() {
+    printf("sidfx player test - phase 1\n\n");
+    printf("hardcoded sound effects test\n");
+    printf("-----------------------------\n\n");
+}
+
+void print_instructions() {
+    printf("press:\n");
+    printf("  1 - explosion (slot 0)\n");
+    printf("  2 - laser zap (slot 1)\n");
+    printf("  3 - coin pickup (slot 2)\n");
+    printf("  space - stop current fx\n");
+    printf("  q - quit\n\n");
+}
+
+void print_status() {
+    // Move cursor to status line (row 20)
+    gotoxy(0, 20);
+    printf("                                        ");
+    gotoxy(0, 20);
+
+    if (sid_is_playing()) {
+        printf("playing slot: $%02x", sid_get_current_slot());
+    } else {
+        printf("idle");
+    }
+}
+
+// ============================================================================
+// KEYBOARD INPUT
+// ============================================================================
+
+// Simple keyboard scan
+byte get_key() {
+    return *((byte*)0xC5);  // Current key in keyboard buffer
+}
+
+void clear_key() {
+    *((byte*)0xC5) = 0x40;  // Clear keyboard buffer
+}
+
+// ============================================================================
+// MAIN PROGRAM
+// ============================================================================
+
+void main() {
+    // Set screen colors
+    *((byte*)VIC_BORDER) = COLOR_BLUE;
+    *((byte*)VIC_BACKGROUND) = COLOR_BLACK;
+
+    // Clear screen and show UI
+    clear_screen();
+    print_title();
+
+    // Initialize SID player
+    printf("initializing sid player...\n");
+    sid_init();
+
+    // Load test sound effects into slots
+    printf("loading test effects...\n");
+    init_explosion_fx();
+    init_laser_fx();
+    init_coin_fx();
+
+    printf("ready!\n\n");
+
+    print_instructions();
+
+    // Main loop
+    byte running = 1;
+    byte last_key = 0x40;
+
+    while (running) {
+        byte key = get_key();
+
+        // Only process if key changed (simple debounce)
+        if (key != last_key) {
+            last_key = key;
+
+            // Process key
+            if (key == 0x0A) {  // '1'
+                sid_play_fx(0);
+            } else if (key == 0x09) {  // '2'
+                sid_play_fx(1);
+            } else if (key == 0x08) {  // '3'
+                sid_play_fx(2);
+            } else if (key == 0x3C) {  // SPACE
+                sid_stop();
+            } else if (key == 0x3E) {  // 'Q'
+                running = 0;
+            }
+
+            clear_key();
+        }
+
+        // Update status display
+        print_status();
+
+        // Small delay
+        for (byte i = 0; i < 100; i++) {
+            asm { nop }
+        }
+    }
+
+    // Clean up
+    printf("\n\ncleaning up...\n");
+    sid_cleanup();
+    printf("goodbye!\n");
+}

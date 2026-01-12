@@ -1,0 +1,329 @@
+// sid-player.kc
+// Raster IRQ-based SID player for 3-voice synchronized sound effects
+// Target: Commodore 64, KickC
+
+#include "sid-data.h"
+#include <c64.h>
+
+// ============================================================================
+// GLOBAL VARIABLES
+// ============================================================================
+
+// FX data bank (16 slots × 48 bytes = 768 bytes at $3000)
+#pragma data_seg(FxData)
+__mem(FX_DATA_BASE) struct FxData fx_bank[NUM_FX_SLOTS];
+
+// Playback state variables
+#pragma data_seg(Data)
+struct PlaybackState playback_state;
+
+// Store original IRQ vector
+void()* old_irq_vector;
+
+// ============================================================================
+// HELPER FUNCTIONS
+// ============================================================================
+
+// Linear interpolation between start and end frequency
+// Returns: start + (end - start) * progress / duration
+word interpolate_freq(word start, word end, byte progress, byte duration) {
+    if (duration == 0) return start;
+    if (progress >= duration) return end;
+
+    // Calculate delta
+    signed word delta = (signed word)end - (signed word)start;
+
+    // Calculate interpolated value: start + (delta * progress) / duration
+    signed word offset = (delta * progress) / duration;
+
+    return start + offset;
+}
+
+// ============================================================================
+// SID CONTROL FUNCTIONS
+// ============================================================================
+
+// Initialize SID chip to silent state
+void sid_reset() {
+    // Silence all voices
+    *((byte*)SID_V1_CTRL) = 0;
+    *((byte*)SID_V2_CTRL) = 0;
+    *((byte*)SID_V3_CTRL) = 0;
+
+    // Clear frequencies
+    *((byte*)SID_V1_FREQ_LO) = 0;
+    *((byte*)SID_V1_FREQ_HI) = 0;
+    *((byte*)SID_V2_FREQ_LO) = 0;
+    *((byte*)SID_V2_FREQ_HI) = 0;
+    *((byte*)SID_V3_FREQ_LO) = 0;
+    *((byte*)SID_V3_FREQ_HI) = 0;
+
+    // Clear filter
+    *((byte*)SID_FILT_FC_LO) = 0;
+    *((byte*)SID_FILT_FC_HI) = 0;
+    *((byte*)SID_FILT_RES) = 0;
+    *((byte*)SID_FILT_MODE) = 0;
+
+    // Set volume to max
+    *((byte*)SID_FILT_MODE) = 0x0F;
+}
+
+// Update a single voice with current parameters
+void update_voice(byte voice_num, byte waveform, byte ad, byte sr,
+                  word freq, word pw, byte enabled) {
+    if (!enabled) return;
+
+    byte* freq_lo;
+    byte* freq_hi;
+    byte* pw_lo;
+    byte* pw_hi;
+    byte* ctrl;
+    byte* ad_reg;
+    byte* sr_reg;
+
+    // Select voice registers
+    if (voice_num == 0) {
+        freq_lo = (byte*)SID_V1_FREQ_LO;
+        freq_hi = (byte*)SID_V1_FREQ_HI;
+        pw_lo = (byte*)SID_V1_PW_LO;
+        pw_hi = (byte*)SID_V1_PW_HI;
+        ctrl = (byte*)SID_V1_CTRL;
+        ad_reg = (byte*)SID_V1_AD;
+        sr_reg = (byte*)SID_V1_SR;
+    } else if (voice_num == 1) {
+        freq_lo = (byte*)SID_V2_FREQ_LO;
+        freq_hi = (byte*)SID_V2_FREQ_HI;
+        pw_lo = (byte*)SID_V2_PW_LO;
+        pw_hi = (byte*)SID_V2_PW_HI;
+        ctrl = (byte*)SID_V2_CTRL;
+        ad_reg = (byte*)SID_V2_AD;
+        sr_reg = (byte*)SID_V2_SR;
+    } else {
+        freq_lo = (byte*)SID_V3_FREQ_LO;
+        freq_hi = (byte*)SID_V3_FREQ_HI;
+        pw_lo = (byte*)SID_V3_PW_LO;
+        pw_hi = (byte*)SID_V3_PW_HI;
+        ctrl = (byte*)SID_V3_CTRL;
+        ad_reg = (byte*)SID_V3_AD;
+        sr_reg = (byte*)SID_V3_SR;
+    }
+
+    // Set ADSR
+    *ad_reg = ad;
+    *sr_reg = sr;
+
+    // Set pulse width
+    *pw_lo = <pw;
+    *pw_hi = >pw;
+
+    // Set frequency
+    *freq_lo = <freq;
+    *freq_hi = >freq;
+
+    // Set waveform and gate
+    *ctrl = waveform | WAVE_GATE;
+}
+
+// Release a voice (remove gate bit)
+void release_voice(byte voice_num) {
+    byte* ctrl;
+
+    if (voice_num == 0) {
+        ctrl = (byte*)SID_V1_CTRL;
+    } else if (voice_num == 1) {
+        ctrl = (byte*)SID_V2_CTRL;
+    } else {
+        ctrl = (byte*)SID_V3_CTRL;
+    }
+
+    // Clear gate bit but keep waveform
+    *ctrl = *ctrl & ~WAVE_GATE;
+}
+
+// Update filter parameters
+void update_filter(word cutoff, byte reso_route, byte mode, byte volume) {
+    *((byte*)SID_FILT_FC_LO) = <cutoff;
+    *((byte*)SID_FILT_FC_HI) = >cutoff;
+    *((byte*)SID_FILT_RES) = reso_route;
+    *((byte*)SID_FILT_MODE) = mode | (volume & 0x0F);
+}
+
+// ============================================================================
+// RASTER IRQ HANDLER
+// ============================================================================
+
+interrupt(hardware_clobber) void sid_irq() {
+    // Visual feedback: flash border while playing
+    if (playback_state.active) {
+        *((byte*)VIC_BORDER) = COLOR_LIGHT_BLUE;
+    }
+
+    // Check if FX is active
+    if (playback_state.active) {
+        struct FxData* fx = &fx_bank[playback_state.current_slot];
+
+        // Calculate interpolation progress
+        byte progress = playback_state.frame_counter;
+        byte duration = fx->duration;
+
+        // Interpolate frequencies for sweep effect
+        if (fx->v1_enabled) {
+            playback_state.v1_freq_current = interpolate_freq(
+                fx->v1_freq_start, fx->v1_freq_end, progress, duration
+            );
+            update_voice(0, fx->v1_waveform, fx->v1_attack_decay,
+                        fx->v1_sustain_release, playback_state.v1_freq_current,
+                        fx->v1_pulse_width, fx->v1_enabled);
+        }
+
+        if (fx->v2_enabled) {
+            playback_state.v2_freq_current = interpolate_freq(
+                fx->v2_freq_start, fx->v2_freq_end, progress, duration
+            );
+            update_voice(1, fx->v2_waveform, fx->v2_attack_decay,
+                        fx->v2_sustain_release, playback_state.v2_freq_current,
+                        fx->v2_pulse_width, fx->v2_enabled);
+        }
+
+        if (fx->v3_enabled) {
+            playback_state.v3_freq_current = interpolate_freq(
+                fx->v3_freq_start, fx->v3_freq_end, progress, duration
+            );
+            update_voice(2, fx->v3_waveform, fx->v3_attack_decay,
+                        fx->v3_sustain_release, playback_state.v3_freq_current,
+                        fx->v3_pulse_width, fx->v3_enabled);
+        }
+
+        // Update filter
+        update_filter(fx->filter_cutoff, fx->filter_reso_route,
+                     fx->filter_mode, fx->master_volume);
+
+        // Increment frame counter
+        playback_state.frame_counter++;
+
+        // Check if duration expired
+        if (playback_state.frame_counter >= duration) {
+            // Release all voices
+            release_voice(0);
+            release_voice(1);
+            release_voice(2);
+
+            // Mark as inactive
+            playback_state.active = 0;
+
+            // Restore normal border
+            *((byte*)VIC_BORDER) = COLOR_BLUE;
+        }
+    }
+
+    // Acknowledge raster IRQ
+    asm {
+        lda VIC_RASTER
+        sta VIC_RASTER
+    }
+
+    // Restore border if not playing
+    if (!playback_state.active) {
+        *((byte*)VIC_BORDER) = COLOR_BLUE;
+    }
+}
+
+// ============================================================================
+// PUBLIC API FUNCTIONS
+// ============================================================================
+
+// Initialize SID player and install IRQ
+void sid_init() {
+    // Reset SID chip
+    sid_reset();
+
+    // Initialize playback state
+    playback_state.active = 0;
+    playback_state.current_slot = 0;
+    playback_state.frame_counter = 0;
+    playback_state.v1_freq_current = 0;
+    playback_state.v2_freq_current = 0;
+    playback_state.v3_freq_current = 0;
+    playback_state.filter_cutoff_current = 0;
+
+    // Disable CIA interrupts
+    *((byte*)CIA1_ICR) = 0x7F;
+
+    // Set raster IRQ line
+    *((byte*)VIC_RASTER) = RASTER_IRQ_LINE;
+
+    // Enable raster IRQ
+    *((byte*)0xD01A) = 0x01;
+
+    // Install our IRQ handler
+    asm { sei }
+    old_irq_vector = *((void()**) IRQ_VECTOR_LO);
+    *((void()**) IRQ_VECTOR_LO) = &sid_irq;
+    asm { cli }
+}
+
+// Restore original IRQ and clean up
+void sid_cleanup() {
+    // Restore original IRQ
+    asm { sei }
+    *((void()**) IRQ_VECTOR_LO) = old_irq_vector;
+    asm { cli }
+
+    // Silence SID
+    sid_reset();
+}
+
+// Start playing a sound effect from specified slot (0-15)
+void sid_play_fx(byte slot) {
+    if (slot >= NUM_FX_SLOTS) return;
+
+    // Stop any currently playing FX
+    if (playback_state.active) {
+        sid_stop();
+    }
+
+    // Reset playback state
+    playback_state.current_slot = slot;
+    playback_state.frame_counter = 0;
+
+    struct FxData* fx = &fx_bank[slot];
+
+    // Initialize current frequencies
+    playback_state.v1_freq_current = fx->v1_freq_start;
+    playback_state.v2_freq_current = fx->v2_freq_start;
+    playback_state.v3_freq_current = fx->v3_freq_start;
+    playback_state.filter_cutoff_current = fx->filter_cutoff;
+
+    // Mark as active (IRQ will handle the rest)
+    playback_state.active = 1;
+}
+
+// Stop currently playing FX immediately
+void sid_stop() {
+    if (!playback_state.active) return;
+
+    // Release all voices
+    release_voice(0);
+    release_voice(1);
+    release_voice(2);
+
+    // Mark as inactive
+    playback_state.active = 0;
+    playback_state.frame_counter = 0;
+}
+
+// Check if FX is currently playing
+byte sid_is_playing() {
+    return playback_state.active;
+}
+
+// Get current playback slot
+byte sid_get_current_slot() {
+    return playback_state.current_slot;
+}
+
+// Get pointer to FX data for editing
+struct FxData* sid_get_fx_data(byte slot) {
+    if (slot >= NUM_FX_SLOTS) return 0;
+    return &fx_bank[slot];
+}
